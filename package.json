@@ -1,0 +1,41 @@
+{
+  "name": "backend-ledger",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/money.test.js test/config.test.js test/http-security.test.js test/benchmark-safety.test.js",
+    "test:integration": "node scripts/test-phase1-integration.js",
+    "test:phase2": "node scripts/test-phase2-integration.js",
+    "test:phase3": "node scripts/test-phase3-integration.js",
+    "test:migration-dry-run": "node scripts/test-migration-dry-run.js",
+    "test:all": "npm test && npm run test:integration && npm run test:phase2 && npm run test:phase3 && npm run test:migration-dry-run",
+    "migrate:idempotency": "node scripts/migrate-idempotency.js",
+    "migrate:phase2-indexes": "node scripts/migrate-phase2-indexes.js",
+    "migrate:phase3-outbox-indexes": "node scripts/migrate-phase3-outbox-indexes.js",
+    "worker:outbox": "node scripts/outbox-dispatcher.js",
+    "worker:notifications": "node scripts/notification-worker.js",
+    "reconcile": "node scripts/reconcile-ledger.js",
+    "dev": "npx nodemon server.js",
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "bullmq": "^6.7.16",
+    "cookie-parser": "^1.4.7",
+    "cookieparser": "^0.1.0",
+    "cors": "^2.8.6",
+    "dotenv": "^17.2.3",
+    "express": "^5.2.1",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "ioredis": "^6.2.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.1.5",
+    "nodemailer": "10.6.7",
+    "swagger-ui-express": "^5.0.1"
+  }
+}

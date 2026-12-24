@@ -1,0 +1,51 @@
+name: Backend CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NODE_ENV: test
+      JWT_SECRET: ci-only-test-secret-with-at-least-thirty-two-characters
+      EMAIL_TRANSPORT: mock
+      MONGO_TEST_URI: mongodb://mongo:27017/ledger_ci_test?replicaSet=rs0
+      REDIS_TEST_URL: redis://127.0.0.1:6379
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Start disposable MongoDB replica set and Redis
+        run: docker compose up -d --wait mongo redis
+
+      - name: Resolve the MongoDB replica-set service hostname on the runner
+        run: echo "127.0.0.1 mongo" | sudo tee -a /etc/hosts
+
+      - name: Run Phase 1 through Phase 4 regression suite
+        run: npm run test:all
+
+      - name: Validate backend Docker image
+        run: docker build --tag backend-ledger:ci .
+
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose logs mongo redis
+
+      - name: Remove disposable services and volumes
+        if: always()
+        run: docker compose down --volumes --remove-orphans

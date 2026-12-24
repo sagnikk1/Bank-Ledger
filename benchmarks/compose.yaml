@@ -1,0 +1,140 @@
+name: backend-ledger-benchmark
+
+services:
+  mongo:
+    image: mongo:7.0
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    volumes:
+      - benchmark_mongo_data:/data/db
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - >-
+          try { rs.status() } catch (e) {
+            try { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}) }
+            catch (initError) { print(initError) }
+          }
+          quit(db.hello().isWritablePrimary ? 0 : 1)
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - benchmark_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrations:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: backend-ledger:benchmark
+    command:
+      - sh
+      - -c
+      - >-
+        npm run migrate:idempotency -- --apply &&
+        npm run migrate:phase2-indexes -- --apply &&
+        npm run migrate:phase3-outbox-indexes -- --apply
+    environment: &benchmark_environment
+      NODE_ENV: development
+      MONGO_URI: mongodb://mongo:27017/${BENCHMARK_DB_NAME:-backend_ledger_benchmark_manual_test}?replicaSet=rs0
+      DISPOSABLE_DB_NAME: ${BENCHMARK_DB_NAME:-backend_ledger_benchmark_manual_test}
+      BENCHMARK_DB_NAME: ${BENCHMARK_DB_NAME:-backend_ledger_benchmark_manual_test}
+      JWT_SECRET: isolated-benchmark-only-secret-32-characters-minimum
+      PORT: 3000
+      CORS_ORIGINS: http://127.0.0.1:3200
+      RATE_LIMIT_MAX: 1000000
+      AUTH_RATE_LIMIT_MAX: 10000
+      EMAIL_TRANSPORT: mock
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      OUTBOX_POLL_MS: 100
+      QUEUE_PUBLISH_TIMEOUT_MS: 5000
+      JOB_ATTEMPTS: 3
+      JOB_BACKOFF_MS: 50
+      WORKER_CONCURRENCY: 8
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: backend-ledger:benchmark
+    command: ["node", "server.js"]
+    environment:
+      <<: *benchmark_environment
+    ports:
+      - "127.0.0.1:3200:3000"
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          require('http').get('http://127.0.0.1:3000/health/ready',
+          r => process.exit(r.statusCode === 200 ? 0 : 1))
+          .on('error', () => process.exit(1))
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  outbox-dispatcher:
+    image: backend-ledger:benchmark
+    command: ["node", "scripts/outbox-dispatcher.js"]
+    environment:
+      <<: *benchmark_environment
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  notification-worker:
+    image: backend-ledger:benchmark
+    command: ["node", "scripts/notification-worker.js"]
+    environment:
+      <<: *benchmark_environment
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  benchmark-tools:
+    image: backend-ledger:benchmark
+    profiles: ["tools"]
+    environment:
+      <<: *benchmark_environment
+      BENCHMARK_RUN_ID: ${BENCHMARK_RUN_ID:-manual}
+      BENCHMARK_LABEL: ${BENCHMARK_LABEL:-run}
+    volumes:
+      - ./results:/app/benchmarks/results
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+
+volumes:
+  benchmark_mongo_data:
+  benchmark_redis_data:
+    # A fresh Redis AOF per benchmark run avoids reusing state after an interrupted run.
+    name: backend-ledger-benchmark-redis-${BENCHMARK_RUN_ID:-manual}
